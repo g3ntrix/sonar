@@ -298,9 +298,7 @@ struct DashboardView: View {
         let port = app.stored.tunnel.socksPort
         return Panel(padding: 12) {
             HStack(spacing: 0) {
-                QuickToggle(icon: "macwindow", color: .blue, title: "Whole-Mac proxy",
-                            isOn: Binding(get: { app.stored.systemProxy }, set: { v in Task { await app.setSystemProxy(v) } }))
-                    .help("Send every app on this Mac through Sonar")
+                ModePicker().labelsHidden().pickerStyle(.menu).accessibilityLabel("Connection mode")
                 Divider().frame(height: 26).padding(.horizontal, 14)
                 QuickToggle(icon: "iphone", color: .purple, title: "Share to phone",
                             isOn: Binding(get: { app.stored.lanSharing }, set: { v in Task { await app.setLANSharing(v) } }))

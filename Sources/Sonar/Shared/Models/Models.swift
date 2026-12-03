@@ -55,6 +55,23 @@ struct TunnelSettings: Codable, Equatable {
     static let `default` = TunnelSettings()
 }
 
+struct BypassSettings: Codable, Equatable {
+    var iran = false
+    var local = false
+    var domains = ""
+    var ips = ""
+
+    static func entries(_ text: String) -> [String] {
+        text.split { $0.isWhitespace || $0 == "," }.map(String.init)
+    }
+}
+
+enum ConnectionMode: String, CaseIterable {
+    case manual = "Manual"
+    case proxy = "System proxy"
+    case tunnel = "Tunnel"
+}
+
 enum Versions {
     /// Version of the server scripts this app generates (install.sh). Bump when Resources/Server changes.
     static let serverScripts = 1

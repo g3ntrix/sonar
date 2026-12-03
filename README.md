@@ -46,7 +46,8 @@ connection in a few minutes.
 ## Features
 
 - **One-paste server setup** with live checks, and help for your provider's firewall
-- **Whole-Mac proxy** with one switch, or use the local SOCKS5/HTTP proxy in the apps you choose
+- **Connection modes** include Manual for individual apps, System proxy for apps that follow macOS proxy settings, and Tunnel for system-wide routing. macOS requests administrator approval to install the tunnel helper on first use.
+- **Bypass rules** in Settings let Iranian sites, local networks, or your own list of domains and IP ranges connect directly. Reconnect to apply your changes.
 - **Share to phone** by scanning a QR code (V2Box, v2rayNG, NekoRay). Phone and Mac must be on the same Wi-Fi
 - **Connection test** that checks every step and tells you what's wrong in plain words
 - **Live speed** and connection health on the dashboard, plus a menu bar icon

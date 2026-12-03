@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+- Choose Manual, System proxy, or Tunnel from the dashboard or menu bar. Tunnel routes traffic from apps that ignore the macOS proxy settings.
+- Send Iranian sites, local networks, and custom domains or IP ranges directly through your connection. Configure these under Settings → Bypass Sonar.
+- Fixed DNS and direct routing for Iranian sites in Tunnel mode. macOS asks for administrator approval to install or update the tunnel helper.
+
 ## 0.1.1
 - Sonar no longer opens a second window from the menu bar.
 - Settings opens right away.

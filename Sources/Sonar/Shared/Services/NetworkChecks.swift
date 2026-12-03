@@ -112,17 +112,27 @@ enum Probe {
 
     /// Resolves a hostname to its first IPv4 address (profiles may hold a hostname).
     static func resolveIPv4(_ host: String) -> String? {
-        if IPv4.isValid(host) { return host }
-        var hints = addrinfo(ai_flags: 0, ai_family: AF_INET, ai_socktype: SOCK_STREAM, ai_protocol: 0,
+        allIPv4(host).first
+    }
+
+    static func allIPv4(_ host: String) -> [String] {
+        if IPv4.isValid(host) { return [host] }
+        var hints = addrinfo(ai_flags: 0, ai_family: AF_INET, ai_socktype: SOCK_DGRAM, ai_protocol: 0,
                              ai_addrlen: 0, ai_canonname: nil, ai_addr: nil, ai_next: nil)
         var res: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(host, nil, &hints, &res) == 0, let first = res else { return nil }
+        guard getaddrinfo(host, nil, &hints, &res) == 0, let first = res else { return [] }
         defer { freeaddrinfo(res) }
-        var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-        let sin = first.pointee.ai_addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-        var addr = sin.sin_addr
-        inet_ntop(AF_INET, &addr, &buf, socklen_t(INET_ADDRSTRLEN))
-        return String(cString: buf)
+        var out: [String] = []
+        var p: UnsafeMutablePointer<addrinfo>? = first
+        while let cur = p {
+            var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(cur.pointee.ai_addr, cur.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 {
+                let s = String(cString: buf)
+                if !out.contains(s) { out.append(s) }
+            }
+            p = cur.pointee.ai_next
+        }
+        return out
     }
 }
 

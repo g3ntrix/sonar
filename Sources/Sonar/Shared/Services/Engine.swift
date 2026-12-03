@@ -11,6 +11,7 @@ final class Engine: ObservableObject {
         case missingBinary(String)
         case portBusy(PortCheck.Holder)
         case noSecrets
+        case packet(String)
         case badAddress(String)
 
         var errorDescription: String? {
@@ -18,6 +19,7 @@ final class Engine: ObservableObject {
             case .missingBinary(let n): return "The bundled \(n) program is missing. Reinstall Sonar."
             case .portBusy(let h): return "Port \(h.port) is already used by \(h.friendly)."
             case .noSecrets: return "This server's keys are missing on this Mac. Create new credentials in Servers, then run the install command again."
+            case .packet(let reason): return reason
             case .badAddress(let a): return "Cannot resolve the server address \(a)."
             }
         }
@@ -65,6 +67,10 @@ final class Engine: ObservableObject {
     private var secrets: ProfileSecrets?
     private var settings = TunnelSettings.default
     private var lan: XrayConfig.LAN?
+    private let packetTunnel = PacketTunnel()
+    private var packetMode = false
+    private var bypass = BypassSettings()
+    private var generation = UUID()
     private var userStopped = true
     private var restartAttempts = 0
     private var restartTask: Task<Void, Never>?
@@ -85,8 +91,10 @@ final class Engine: ObservableObject {
 
     // MARK: Start / stop
 
-    func start(profile: ServerProfile, secrets: ProfileSecrets, settings: TunnelSettings, lan: XrayConfig.LAN?) async {
+    func start(profile: ServerProfile, secrets: ProfileSecrets, settings: TunnelSettings, lan: XrayConfig.LAN?, packetMode: Bool = false, bypass: BypassSettings = .init()) async {
         if status.isActive { await stop() }
+        self.packetMode = packetMode
+        self.bypass = bypass
         self.profile = profile
         self.secrets = secrets
         self.settings = settings
@@ -102,6 +110,8 @@ final class Engine: ObservableObject {
 
     private func launch(reason: String) async {
         guard let profile, let secrets else { return }
+        let attempt = UUID()
+        generation = attempt
         status = restartAttempts == 0 ? .connecting(reason) : .reconnecting(reason)
         do {
             guard let relaydPath = Paths.relayd else { throw StartError.missingBinary("relayd") }
@@ -109,13 +119,17 @@ final class Engine: ObservableObject {
             guard let ip = await Task.detached(operation: { Probe.resolveIPv4(profile.address) }).value else {
                 throw StartError.badAddress(profile.address)
             }
+            guard generation == attempt else { return }
             serverIP = ip
             var tcp = [settings.socksPort, settings.socks2Port, settings.httpPort]
             if lan != nil { tcp.append(settings.lanPort) }
             for p in tcp { if let h = PortCheck.holder(tcp: p) { throw StartError.portBusy(h) } }
             if let h = PortCheck.holder(udp: settings.relayLocalPort) { throw StartError.portBusy(h) }
 
-            let cfg = XrayConfig.build(secrets: secrets, settings: settings, lan: lan)
+            let interface = packetMode ? await PacketTunnel.uplink() : nil
+            guard generation == attempt else { return }
+            if packetMode && interface == nil { throw StartError.packet("Could not find the default network interface.") }
+            let cfg = XrayConfig.build(secrets: secrets, settings: settings, lan: lan, bypass: bypass, directInterface: interface)
             let url = try XrayConfig.writeTemp(cfg)
             configURL = url
 
@@ -124,6 +138,7 @@ final class Engine: ObservableObject {
                                             "--cap", String(settings.pollCap), "--dup", String(settings.dup),
                                             "--parent-pid", String(pid)], tag: "relayd")
             try await Task.sleep(nanoseconds: 400_000_000)
+            guard generation == attempt else { return }
             xray = try spawn(xrayPath, ["run", "-c", url.path], tag: "xray")
             if let r = relayd, let x = xray {
                 guardProc = try? spawn(relaydPath, ["watch", "--parent-pid", String(pid), String(r.processIdentifier), String(x.processIdentifier)], tag: "guard", quiet: true)
@@ -136,25 +151,38 @@ final class Engine: ObservableObject {
                 if xray?.isRunning != true { break }
                 try await Task.sleep(nanoseconds: 200_000_000)
             }
+            guard generation == attempt else { return }
             guard up else { throw NSError(domain: "Sonar", code: 1, userInfo: [NSLocalizedDescriptionKey: "Xray did not start (see Logs)."]) }
 
             status = .connecting("Checking the exit IP through the tunnel")
             if await egressCheck(tries: 4) {
+                guard generation == attempt else { return }
+                if let interface {
+                    let domains = BypassSettings.entries(bypass.domains).filter { $0.contains(".") && !$0.contains(":") && !$0.contains("/") }
+                    var hosts = await Task.detached { Array(Set(domains.flatMap(Probe.allIPv4))).sorted() }.value
+                    if bypass.iran { hosts += await PacketTunnel.dnsServers(on: interface) }
+                    guard generation == attempt else { return }
+                    do { try await packetTunnel.start(port: settings.socksPort, server: ip, bypassIPs: Array(Set(hosts)).sorted()) }
+                    catch { throw StartError.packet(error.localizedDescription) }
+                    guard generation == attempt else { return }
+                }
                 restartAttempts = 0
                 if connectedSince == nil { connectedSince = Date() }
                 status = .connected
                 onEvent?(.connected)
-            } else if !userStopped {
+            } else if !userStopped && generation == attempt {
                 let why = authRejected ? "The server rejected the credentials." : "The tunnel did not reach the server (exit IP check failed)."
                 status = .error(why)
                 scheduleRestart(why)
             }
         } catch let e as StartError {
+            guard generation == attempt else { return }
             if case .portBusy(let h) = e { busyPort = h }
             killChildren()
             status = .error(e.localizedDescription)
             userStopped = true
         } catch {
+            guard generation == attempt else { return }
             killChildren()
             status = .error(error.localizedDescription)
             scheduleRestart(error.localizedDescription)
@@ -200,6 +228,8 @@ final class Engine: ObservableObject {
     }
 
     private func killChildren() {
+        generation = UUID()
+        packetTunnel.stop()
         for p in [xray, relayd] { if let p, p.isRunning { p.terminate() } }
         let deadline = Date().addingTimeInterval(1.5)
         while Date() < deadline, [xray, relayd].contains(where: { $0?.isRunning == true }) { usleep(50_000) }
@@ -217,6 +247,7 @@ final class Engine: ObservableObject {
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
         p.environment = Shell.cleanEnvironment
+        if tag == "xray" { p.environment?["XRAY_LOCATION_ASSET"] = URL(fileURLWithPath: path).deletingLastPathComponent().path }
         p.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         p.standardOutput = pipe
@@ -336,6 +367,7 @@ final class Engine: ObservableObject {
         log.add("sonar", "Woke from sleep, reconnecting")
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !userStopped else { return }
             killChildren()
             restartAttempts = 0
             await launch(reason: "Reconnecting after sleep")
@@ -344,8 +376,12 @@ final class Engine: ObservableObject {
 
     func recheckOrReconnect() async {
         guard !userStopped else { return }
-        if await egressCheck(tries: 2) {
-            if status != .connected { status = .connected }
+        guard status == .connected || !packetMode else { return }
+        let current = generation
+        let reachable = await egressCheck(tries: 2)
+        guard current == generation, !userStopped else { return }
+        if reachable {
+            if status != .connected && !packetMode { status = .connected }
         } else {
             killChildren()
             restartAttempts = 0

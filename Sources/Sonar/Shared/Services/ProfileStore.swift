@@ -7,6 +7,8 @@ struct StoredState: Codable {
     var tunnel = TunnelSettings.default
     var lanSharing = false
     var systemProxy = false
+    var packetMode: Bool?
+    var bypass: BypassSettings?
     var autoConnect = false
     var wizard = WizardProgress()
     var onboardingDone = false

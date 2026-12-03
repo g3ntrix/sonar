@@ -166,7 +166,8 @@ final class AppState: ObservableObject {
         } catch { lastError = error.localizedDescription; return }
         lastError = nil
         let lan = stored.lanSharing ? XrayConfig.LAN(user: stored.tunnel.lanUser, password: s.lanPassword) : nil
-        await engine.start(profile: p, secrets: s, settings: stored.tunnel, lan: lan)
+        await engine.start(profile: p, secrets: s, settings: stored.tunnel, lan: lan,
+                           packetMode: mode == .tunnel, bypass: stored.bypass ?? .init())
     }
 
     func disconnect() async {
@@ -187,7 +188,26 @@ final class AppState: ObservableObject {
         await connect()
     }
 
-    func setSystemProxy(_ on: Bool) async {
+    @Published private(set) var changingMode = false
+
+    var mode: ConnectionMode {
+        if stored.packetMode == true { return .tunnel }
+        return stored.systemProxy ? .proxy : .manual
+    }
+
+    func setMode(_ next: ConnectionMode) async {
+        let previous = mode
+        guard previous != next, !changingMode else { return }
+        changingMode = true
+        defer { changingMode = false }
+        let reconnect = engine.status.isActive && (next == .tunnel || previous == .tunnel)
+        stored.packetMode = next == .tunnel
+        if reconnect { await disconnect() }
+        await setSystemProxy(next == .proxy)
+        if reconnect { await connect() }
+    }
+
+    private func setSystemProxy(_ on: Bool) async {
         stored.systemProxy = on
         if on, engine.status == .connected {
             do {

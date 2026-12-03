@@ -225,16 +225,21 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Connection") {
-                Toggle("Use Sonar for the whole Mac (system SOCKS and HTTP proxy)", isOn: Binding(get: { app.stored.systemProxy }, set: { v in Task { await app.setSystemProxy(v) } }))
+                ModePicker().pickerStyle(.segmented)
+                if app.mode == .tunnel {
+                    Text("Route Mac traffic through Sonar, including apps that ignore proxy settings. The first connection requires administrator approval.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Toggle("Connect automatically when Sonar opens", isOn: $app.stored.autoConnect)
                 Toggle("Open Sonar at login", isOn: Binding(get: { loginOn }, set: { v in loginOn = ((try? LoginItem.set(v)) != nil) ? v : LoginItem.isEnabled }))
-                                HStack {
+                HStack {
                     Text(helperInstalled ? "Proxy helper installed. Turning the system proxy on or off won't ask for your password." : "The first time you turn on the system proxy, macOS asks for your password once to install a small helper.")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if helperInstalled { Button("Remove helper") { try? ProxyHelper.uninstall(); helperInstalled = ProxyHelper.looksInstalled }.controlSize(.small) }
                 }
             }
+            Section("Bypass Sonar") { BypassControls() }
             Section("Updates") {
                 LabeledContent("Version", value: Versions.app)
                 HStack {
@@ -300,7 +305,8 @@ struct MenuBarView: View {
                     ForEach(app.profiles) { Text($0.name).tag($0.id) }
                 }
             }
-            Toggle("System proxy", isOn: Binding(get: { app.stored.systemProxy }, set: { v in Task { await app.setSystemProxy(v) } }))
+            ModePicker().pickerStyle(.segmented)
+            DisclosureGroup("Bypass Sonar") { BypassControls().padding(.vertical, 4) }
             Toggle("Share to phone", isOn: Binding(get: { app.stored.lanSharing }, set: { v in Task { await app.setLANSharing(v) } }))
             Divider()
             Button("Copy proxy address (socks5://127.0.0.1:\(String(app.stored.tunnel.socksPort)))") {
@@ -320,5 +326,40 @@ struct MenuBarView: View {
         app.selection = item
         openWindow(id: "main")
         NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+struct ModePicker: View {
+    @EnvironmentObject var app: AppState
+    var body: some View {
+        Picker("Connection mode", selection: Binding(get: { app.mode }, set: { mode in
+            Task { await app.setMode(mode) }
+        })) {
+            ForEach(ConnectionMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        .disabled(app.changingMode)
+    }
+}
+
+private struct BypassControls: View {
+    @EnvironmentObject var app: AppState
+    @EnvironmentObject var engine: Engine
+
+    private func setting<T>(_ key: WritableKeyPath<BypassSettings, T>) -> Binding<T> {
+        Binding(get: { (app.stored.bypass ?? .init())[keyPath: key] }, set: { value in
+            var bypass = app.stored.bypass ?? .init()
+            bypass[keyPath: key] = value
+            app.stored.bypass = bypass
+        })
+    }
+
+    var body: some View {
+        Toggle("Iranian sites", isOn: setting(\.iran))
+        Toggle("Local domains and private networks", isOn: setting(\.local))
+        TextField("Custom domains", text: setting(\.domains), prompt: Text("example.com, internal.example"))
+        TextField("Custom IPs or ranges", text: setting(\.ips), prompt: Text("192.0.2.1, 198.51.100.0/24"))
+        if engine.status == .connected {
+            Button("Reconnect to apply rules") { Task { await app.connect() } }
+        }
     }
 }

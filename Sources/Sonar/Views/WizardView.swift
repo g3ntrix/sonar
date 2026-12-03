@@ -540,7 +540,7 @@ struct WizardView: View {
             }
             Card {
                 VStack(alignment: .leading, spacing: 12) {
-                    Toggle("Use Sonar for the whole Mac (system proxy)", isOn: Binding(get: { app.stored.systemProxy }, set: { v in Task { await app.setSystemProxy(v) } }))
+                    ModePicker().pickerStyle(.segmented)
                     Toggle("Share to my phone on this Wi-Fi", isOn: Binding(get: { app.stored.lanSharing }, set: { v in Task { await app.setLANSharing(v) } }))
                     Toggle("Open Sonar at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { try? LoginItem.set($0) }))
                     Toggle("Connect automatically when Sonar opens", isOn: $app.stored.autoConnect)

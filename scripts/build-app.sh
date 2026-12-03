@@ -9,13 +9,14 @@ VERSION="${VERSION:-$(cat "$ROOT/VERSION")}"
 BUILD="${BUILD:-$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)}"
 
 [[ "${SKIP_CORE_BUILD:-0}" == "1" && -x "$ROOT/bundle/relayd" ]] || "$ROOT/scripts/build-core.sh"
-[[ -x "$ROOT/bundle/xray" ]] || "$ROOT/scripts/fetch-xray-vendor.sh"
+[[ -x "$ROOT/bundle/tun2socks" ]] || "$ROOT/scripts/fetch-tun2socks.sh"
+[[ -x "$ROOT/bundle/xray" && -s "$ROOT/bundle/geoip.dat" && -s "$ROOT/bundle/geosite.dat" ]] || "$ROOT/scripts/fetch-xray-vendor.sh"
 if [[ ! -f "$ROOT/Sources/Sonar/Resources/Media/Sonar.icns" || "$ROOT/logo/sonar.png" -nt "$ROOT/Sources/Sonar/Resources/Media/Sonar.icns" ]]; then
   "$ROOT/scripts/make-icns.sh"
 fi
 
 echo "→ swift build (universal: arm64 + x86_64)"
-swift build --package-path "$ROOT" -c release --arch arm64 --arch x86_64 --disable-sandbox 2>&1 | grep -E "error:|Build complete" || true
+swift build --package-path "$ROOT" -c release --arch arm64 --arch x86_64 --disable-sandbox
 OUT="$ROOT/.build/out/Products/Release"
 [[ -f "$OUT/$APP_NAME" ]] || OUT="$ROOT/.build/apple/Products/Release"
 [[ -f "$OUT/$APP_NAME" ]] || { echo "error: swift build output not found" >&2; exit 1; }
@@ -27,6 +28,7 @@ cp "$OUT/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
 lipo "$APP/Contents/MacOS/$APP_NAME" -verify_arch arm64 && lipo "$APP/Contents/MacOS/$APP_NAME" -verify_arch x86_64
 cp "$ROOT/bundle/relayd" "$APP/Contents/Resources/SonarNet"
 cp "$ROOT/bundle/xray"   "$APP/Contents/Resources/SonarCore"
+cp "$ROOT/scripts/sonar-tun" "$ROOT/bundle/"{tun2socks,geoip.dat,geosite.dat} "$APP/Contents/Resources/"
 chmod +x "$APP/Contents/Resources/SonarNet" "$APP/Contents/Resources/SonarCore"
 for b in "$OUT"/*.bundle; do [[ -e "$b" ]] && cp -R "$b" "$APP/Contents/Resources/"; done
 cp "$ROOT/Sources/Sonar/Resources/Media/Sonar.icns" "$APP/Contents/Resources/"
@@ -63,7 +65,7 @@ PLIST
 SIGN_ID="${SONAR_SIGN_IDENTITY:--}"
 if [[ "$SIGN_ID" == "-" ]]; then echo "→ ad-hoc signing (not notarized)"; else echo "→ signing with \"$SIGN_ID\" (not notarized)"; fi
 ENT="$ROOT/scripts/entitlements.plist"
-for bin in SonarNet SonarCore; do
+for bin in SonarNet SonarCore tun2socks; do
   codesign --force --sign "$SIGN_ID" --options runtime --timestamp=none "$APP/Contents/Resources/$bin"
 done
 codesign --force --sign "$SIGN_ID" --options runtime --entitlements "$ENT" --timestamp=none "$APP/Contents/MacOS/$APP_NAME"

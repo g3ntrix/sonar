@@ -4,6 +4,37 @@ import XCTest
 final class SonarTests: XCTestCase {
     private func secrets() throws -> ProfileSecrets { try SecretGenerator.newSecrets() }
 
+    func testBypassRulesAndTunnelInterface() throws {
+        let keys = try secrets()
+        let plain = XrayConfig.build(secrets: keys, settings: .default, lan: nil)
+        XCTAssertNil(plain["routing"])
+        let bypass = BypassSettings(iran: true, local: true, domains: "example.com, full:files.example", ips: "192.0.2.0/24")
+        let config = XrayConfig.build(secrets: keys, settings: .default, lan: nil, bypass: bypass, directInterface: "en0")
+        let outbounds = try XCTUnwrap(config["outbounds"] as? [[String: Any]])
+        XCTAssertEqual(outbounds.compactMap { $0["tag"] as? String }, ["proxy", "direct"])
+        let stream = try XCTUnwrap(outbounds.last?["streamSettings"] as? [String: Any])
+        XCTAssertEqual((stream["sockopt"] as? [String: String])?["interface"], "en0")
+        let routing = try XCTUnwrap(config["routing"] as? [String: Any])
+        let rules = try XCTUnwrap(routing["rules"] as? [[String: Any]])
+        let domains = try XCTUnwrap(rules.first?["domain"] as? [String])
+        let ips = try XCTUnwrap(rules.last?["ip"] as? [String])
+        XCTAssertTrue(Set(["domain:example.com", "full:files.example", "geosite:category-ir", "domain:local"]).isSubset(of: domains))
+        XCTAssertTrue(Set(["192.0.2.0/24", "192.168.0.0/16", "fc00::/7"]).isSubset(of: ips))
+    }
+
+    func testIranPresetInTunnelMode() throws {
+        let config = XrayConfig.build(secrets: try secrets(), settings: .default, lan: nil,
+                                      bypass: BypassSettings(iran: true), directInterface: "en0")
+        let routing = try XCTUnwrap(config["routing"] as? [String: Any])
+        let rules = try XCTUnwrap(routing["rules"] as? [[String: Any]])
+        XCTAssertEqual(rules.count, 1)
+        XCTAssertEqual(rules.first?["domain"] as? [String], ["domain:ir", "geosite:category-ir"])
+        XCTAssertEqual(rules.first?["outboundTag"] as? String, "direct")
+        let inbounds = try XCTUnwrap(config["inbounds"] as? [[String: Any]])
+        let sniff = try XCTUnwrap(inbounds.first?["sniffing"] as? [String: Any])
+        XCTAssertEqual(sniff["routeOnly"] as? Bool, true)
+    }
+
     func testXrayOutboundShape() throws {
         let s = try secrets()
         let cfg = XrayConfig.build(secrets: s, settings: .default, lan: nil)
